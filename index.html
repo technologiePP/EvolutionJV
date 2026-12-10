@@ -1500,6 +1500,7 @@ html[data-theme="dark"] .hn-bar { background: #2a3a42; }
 @media screen and (max-height: 1100px) { .hn-rest { display: none; } .hn-go small { display: none; } .hn-go { padding: .4rem .9rem; } .home-next { padding: .4rem .8rem; margin-bottom: .5rem; } }
 @media screen and (max-height: 680px) { .home-next { padding: .3rem .7rem; margin-bottom: .35rem; } .hn-go { padding: .25rem .8rem; } .hn-go b { font-size: .92rem; } .hn-arrow { font-size: 1.1rem; } .home-next .hn-top { flex-basis: 10rem; } }
 @media screen and (max-width: 800px) and (max-height: 1100px) { .home-next { padding: .25rem .6rem; margin-bottom: .3rem; } .hn-go { padding: .3rem .8rem; } }
+.pl-check.is-off { opacity: .55; filter: grayscale(.4); }
 
 /* Lecteur d'animation et contenus du sujet « Jeu vidéo » */
 .vp { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; overflow: hidden; margin: .4rem auto .6rem; max-width: min(760px, max(300px, calc((100dvh - 27rem) * 1.7))); }
@@ -2437,7 +2438,7 @@ Engine.brick('placement', cfg => {
           const k = where(b.id), e = mk(b); wire(e);
           if (k) { const sl = $(`.pl-slot[data-key="${k}"]`); sl.appendChild(e); sl.classList.add('filled'); } else pool.appendChild(e);
         });
-        $('.pl-check').disabled = Object.keys(pl).length < TOTAL;
+        { const ck = $('.pl-check'), inc = Object.keys(pl).length < TOTAL; ck.classList.toggle('is-off', inc); ck.setAttribute('aria-disabled', inc ? 'true' : 'false'); }
         if (held) { const h = host.querySelector(`.pl-block[data-id="${held}"]`); if (h) h.classList.add('held'); }
       }
       function put(id, key) {
@@ -2473,6 +2474,7 @@ Engine.brick('placement', cfg => {
       host.addEventListener('click', e => { const sl = e.target.closest('.pl-slot'); if (sl && held && !e.target.closest('.pl-block')) put(held, sl.dataset.key); });
       $('.pl-check').addEventListener('click', () => {
         const pl = st().placements; let ok = 0;
+        { const left = TOTAL - Object.keys(pl).length; if (left > 0) { held = null; layout(); msg(`⚠ La frise n'est pas complète : il reste ${left} bloc${left > 1 ? 's' : ''} à placer. Remplis tous les emplacements pour pouvoir vérifier.`, 'warn'); const m = $('.pl-msg'); if (m.scrollIntoView) m.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; } }
         slots.forEach(s => { const sl = $(`.pl-slot[data-key="${s.key}"]`), good = pl[s.key] === s.answer; if (good) ok++; sl.classList.toggle('ok', good); sl.classList.toggle('bad', !good); });
         const f = st(), wasOpen = f.best >= NEED; f.attempts++; if (f.attempts === 1) f.first = ok; f.best = Math.max(f.best, ok); f.last = ok;
         ctx.changed();
@@ -2519,6 +2521,12 @@ Engine.brick('quiz', cfg => {
     if (s.kind === 'classify') return !!x.ok;
     return !!x.done;
   }
+  /* une question est « terminée » si elle est résolue OU si l'élève s'est déjà trompé (il peut alors passer à la suivante, tout en gardant le droit de chercher la bonne réponse, sans point) */
+  function errored(st, s) {
+    const x = peek(st, s.id); if (!x) return false;
+    return (x.errors || 0) > 0 || (x.wrong && x.wrong.length > 0) || (x.tries && x.tries.length > 0) || x.first === false;
+  }
+  const passed = (st, s) => resolved(st, s) || errored(st, s);
   function points(st, s) {
     const x = peek(st, s.id); if (!x) return 0;
     if (s.kind === 'match') return Math.max(0, (x.matched || []).length - (x.errors || 0));
@@ -2526,12 +2534,12 @@ Engine.brick('quiz', cfg => {
     if (s.kind === 'slider') return x.done ? (x.pts || 0) : 0;
     return x.done && x.ok ? 1 : 0;
   }
-  const outcome = (st, s) => !resolved(st, s) ? 'todo' : points(st, s) === s.pts ? 'ok' : 'ko';
-  const firstOpen = st => { const i = STEPS.findIndex(s => !resolved(st, s)); return i < 0 ? STEPS.length : i; };
+  const outcome = (st, s) => !passed(st, s) ? 'todo' : points(st, s) === s.pts ? 'ok' : 'ko';
+  const firstOpen = st => { const i = STEPS.findIndex(s => !passed(st, s)); return i < 0 ? STEPS.length : i; };
   function scores(st) {
     let got = 0, total = 0, res = 0;
     const byEx = EX.map(e => ({ n: e.n, title: e.title, got: 0, total: e.total }));
-    STEPS.forEach(s => { const p = points(st, s); got += p; total += s.pts; if (resolved(st, s)) res++; byEx[s.ex.n - 1].got += p; });
+    STEPS.forEach(s => { const p = points(st, s); got += p; total += s.pts; if (passed(st, s)) res++; byEx[s.ex.n - 1].got += p; });
     return { got, total, resolved: res, steps: STEPS.length, byEx };
   }
   const cap = (x, n) => Math.max(0, Math.min(n, +x || 0));
@@ -2592,7 +2600,8 @@ Engine.brick('quiz', cfg => {
         $('.qz-prev').disabled = cur === 0 && view === 'q';
         next.hidden = $('.qz-prev').hidden = view === 'end'; $('.qz-restart').hidden = !scores(st()).resolved;
         next.textContent = cur === STEPS.length - 1 ? 'Terminer ✓' : 'Suivant →';
-        next.disabled = !(s && resolved(st(), s));
+        next.disabled = !(s && passed(st(), s));
+        if (s && !resolved(st(), s) && errored(st(), s) && cur < STEPS.length - 1) { next.textContent = 'Passer à la suivante →'; next.title = 'Tu pourras revenir chercher la bonne réponse (sans point) avec « Précédent » ou les pastilles.'; } else next.removeAttribute('title');
       }
       function render() {
         if (view === 'end') return renderEnd();
@@ -2852,7 +2861,7 @@ Engine.brick('quiz', cfg => {
       $('.qz-restart').addEventListener('click', redo);
       $('.qz-prev').addEventListener('click', () => { if (cur > 0) { cur--; st().step = cur; render(); window.scrollTo({ top: 0 }); } });
       $('.qz-next').addEventListener('click', () => {
-        if (!resolved(st(), STEPS[cur])) return;
+        if (!passed(st(), STEPS[cur])) return;
         if (cur === STEPS.length - 1) {
           if (firstOpen(st()) < STEPS.length) { cur = firstOpen(st()); st().step = cur; render(); return; }
           st().finished = true; view = 'end'; render(); ctx.changed(); ctx.toast(cfg.finishToast || '✅ Quizz terminé !'); window.scrollTo({ top: 0 });
@@ -2864,7 +2873,7 @@ Engine.brick('quiz', cfg => {
     load(ctx) {
       const st = ctx.state(), r = this._r; if (!r) return;
       let cur = Math.min(st.step || 0, STEPS.length - 1);
-      if (!resolved(st, STEPS[cur]) && cur > firstOpen(st)) cur = Math.min(firstOpen(st), STEPS.length - 1);
+      if (!passed(st, STEPS[cur]) && cur > firstOpen(st)) cur = Math.min(firstOpen(st), STEPS.length - 1);
       r.setView(st.finished ? 'end' : 'q', cur);
       if (!ctx.host.closest('.page').hidden) r.render();
     },
@@ -3650,12 +3659,35 @@ const GK = {
 const GK_PAD_MOVE = [['◀', 'ArrowLeft', 'Gauche'], ['▶', 'ArrowRight', 'Droite'], ['⤒ Saut', 'Space', 'Sauter']];
 const GK_PAD_4 = [['◀', 'ArrowLeft', 'Gauche'], ['▲', 'ArrowUp', 'Haut'], ['▼', 'ArrowDown', 'Bas'], ['▶', 'ArrowRight', 'Droite']];
 const EVO = {
-  micro: { ico: '🔌', n: 'Microprocesseur', cap: '1972 → 1977', txt: 'Le microprocesseur bon marché' },
+  micro: { ico: '🔲', svg: 'micro', n: 'Microprocesseur', cap: '1972 → 1977', txt: 'Le microprocesseur bon marché' },
   save: { ico: '💾', n: 'Sauvegarde', cap: '1977 → 1994', txt: 'La sauvegarde de la partie' },
   net: { ico: '🌐', n: 'Internet', cap: '1994 → 1996', txt: 'Internet pour le grand public' },
   hd: { ico: '📶', n: 'Haut débit', cap: '1996 → 2001', txt: 'Haut débit et disque dur bon marché' },
   mini: { ico: '🔋', n: 'Miniaturisation', cap: '2001 → 2007', txt: 'Miniaturisation et batteries' },
-  gpu: { ico: '⚡', n: 'Puces graphiques', cap: '2007 → 2020', txt: 'Mémoires flash et puces graphiques puissantes' }
+  gpu: { ico: '🎞️', svg: 'gpu', n: 'Puces graphiques', cap: '2007 → 2020', txt: 'Mémoires flash et puces graphiques puissantes' }
+};
+/* icônes dessinées : un vrai microprocesseur (puce à broches) et une carte graphique (ventilateur) */
+const EVO_SVG = {
+  micro: '<svg viewBox="0 0 24 24" width="1.15em" height="1.15em" style="vertical-align:-.2em" aria-hidden="true"><g fill="#e0c36a">' + [4, 8, 12, 16, 20].map(v => `<rect x="${v - 1}" y="1" width="2" height="4"/><rect x="${v - 1}" y="19" width="2" height="4"/><rect x="1" y="${v - 1}" width="4" height="2"/><rect x="19" y="${v - 1}" width="4" height="2"/>`).join('') + '</g><rect x="4.5" y="4.5" width="15" height="15" rx="1.5" fill="#2b2f3a"/><rect x="7" y="7" width="10" height="10" rx="1" fill="#4b5563"/><text x="12" y="13.2" font-size="5" font-weight="700" text-anchor="middle" fill="#fff" font-family="sans-serif">CPU</text></svg>',
+  gpu: '<svg viewBox="0 0 24 24" width="1.15em" height="1.15em" style="vertical-align:-.2em" aria-hidden="true"><rect x="2" y="5" width="2" height="13" fill="#cbd5e1"/><rect x="4" y="6" width="19" height="11" rx="1" fill="#1f7a4d"/><circle cx="11" cy="11.5" r="4.6" fill="#10151c"/><g stroke="#8aa0b4" stroke-width="1.2"><path d="M11 7.6v7.8M7.1 11.5h7.8M8.2 8.7l5.6 5.6M13.8 8.7l-5.6 5.6"/></g><circle cx="11" cy="11.5" r="1.1" fill="#cbd5e1"/><rect x="17" y="8" width="4" height="7" fill="#17382a"/><rect x="6" y="17" width="12" height="2.4" fill="#e0c36a"/></svg>'
+};
+const evoIco = id => EVO_SVG[EVO[id].svg] || EVO[id].ico;
+const evoDraw = (c, id, cx, cy) => {
+  if (id === 'micro') {
+    c.save(); c.translate(cx, cy); c.fillStyle = '#e0c36a';
+    for (let i = -2; i <= 2; i++) { c.fillRect(i * 5 - 1.2, -15, 2.4, 4.5); c.fillRect(i * 5 - 1.2, 10.5, 2.4, 4.5); c.fillRect(-15, i * 5 - 1.2, 4.5, 2.4); c.fillRect(10.5, i * 5 - 1.2, 4.5, 2.4); }
+    c.fillStyle = '#2b2f3a'; c.fillRect(-11, -11, 22, 22); c.fillStyle = '#4b5563'; c.fillRect(-8, -8, 16, 16);
+    c.fillStyle = '#fff'; c.font = 'bold 9px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('CPU', 0, 1); c.restore(); return true;
+  }
+  if (id === 'gpu') {
+    c.save(); c.translate(cx, cy);
+    c.fillStyle = '#cbd5e1'; c.fillRect(-17, -10, 3, 20); c.fillStyle = '#1f7a4d'; c.fillRect(-14, -9, 31, 18);
+    c.fillStyle = '#10151c'; c.beginPath(); c.arc(-2, 0, 7.5, 0, 7); c.fill();
+    c.strokeStyle = '#8aa0b4'; c.lineWidth = 1.8; c.beginPath(); for (let k = 0; k < 4; k++) { const a = k * Math.PI / 4; c.moveTo(-2 + Math.cos(a) * 6.5, Math.sin(a) * 6.5); c.lineTo(-2 - Math.cos(a) * 6.5, -Math.sin(a) * 6.5); } c.stroke();
+    c.fillStyle = '#cbd5e1'; c.beginPath(); c.arc(-2, 0, 1.8, 0, 7); c.fill();
+    c.fillStyle = '#17382a'; c.fillRect(8, -5, 7, 10); c.fillStyle = '#e0c36a'; c.fillRect(-10, 9, 18, 3.5); c.restore(); return true;
+  }
+  return false;
 };
 const bestStar = (arr, i, s) => { arr[i] = Math.max(arr[i] || 0, s); };
 const levelMenu = (title, intro, names, stars) => `<h3>${title}</h3><p>${intro}</p><div class="gk-lv">${names.map((n, i) => `<button type="button" class="gm-man" data-a="lv${i}"><b>${i + 1}. ${n}</b>${GK.stars(stars[i] || 0)}</button>`).join('')}</div>`;
@@ -4204,7 +4236,7 @@ const MAZES = [
   { name: 'Niveau 1', ids: ['micro', 'save', 'net'], g: ['###############', '#S    #C      #', '# # # # # ### #', '#   # #   #   #', '##### # ### ###', '#         #   #', '#A####### # #B#', '#         #   #', '###############'] },
   { name: 'Niveau 2', ids: ['micro', 'save', 'net', 'hd'], g: ['###############', '#S           D#', '# # # # # # # #', '#   # #C    # #', '### # ####### #', '#     #       #', '#B### # ##### #', '#          A  #', '###############'] },
   { name: 'Niveau 3', ids: ['micro', 'save', 'net', 'mini', 'gpu'], g: ['###############', '#S    # C    A#', '# ### # ### # #', '#   #   #     #', '### # ### # # #', '#D  #   # # # #', '# # ### # # # #', '#   B     #E  #', '###############'] },
-  { name: 'Niveau 4', ids: ['micro', 'save', 'net', 'hd', 'mini', 'gpu'], g: ['###############', '#S    #       #', '# ###B# ### #D#', '#   # # #     #', '# # # # # #A# #', '# #   # #   # #', '# #F### #C# # #', '#       #    E#', '###############'] }
+  { name: 'Niveau 4', ids: ['micro', 'save', 'net', 'hd', 'mini', 'gpu'], g: ['###############', '#S    #       #', '# ###B# ### #D#', '#   # # #     #', '# # #     #A# #', '# #   # #   # #', '# #F### #C# # #', '#       #    E#', '###############'] }
 ];
 const gameLaby = {
   id: 'laby', title: 'Le labyrinthe de la console', icon: '🧩', max: 12,
@@ -4234,7 +4266,7 @@ const gameLaby = {
       L = { i, grid, items, px, py, sx0: px, sy0: py, dx: px, dy: py, got: [], err: 0, cd: 0, order: m.ids.slice(), gs: best, gx: best[0], gy: best[1], gdx: best[0], gdy: best[1], gt: 0, wait: 2.2 };
       mode = 'play'; ui.hide(); msg = ''; hud();
     };
-    const hud = () => { ui.hud.innerHTML = L ? L.order.slice().sort().map(id => `<span class="gk-chip${L.got.includes(id) ? ' ok' : ''}">${L.got.includes(id) ? '✔ ' : ''}${EVO[id].ico} ${EVO[id].n}</span>`).join('') + `<span>Erreurs : <b>${L.err}</b></span>` : ''; };
+    const hud = () => { ui.hud.innerHTML = L ? L.order.slice().sort().map(id => `<span class="gk-chip${L.got.includes(id) ? ' ok' : ''}">${L.got.includes(id) ? '✔ ' : ''}${evoIco(id)} ${EVO[id].n}</span>`).join('') + `<span>Erreurs : <b>${L.err}</b></span>` : ''; };
     ui.onAct = a => { if (/^lv\d$/.test(a)) start(+a[2]); else if (a === 'menu') menu(); else if (a === 'next') start(L.i + 1); else if (a === 'again') start(L.i); };
     const say = (t, bad) => { msg = t; msgT = 2.6; L.bad = !!bad; };
     const step = (dx, dy) => {
@@ -4272,7 +4304,7 @@ const gameLaby = {
       if (!L) return;
       L.grid.forEach((row, y) => row.forEach((ch, x) => { if (ch === '#') { c.fillStyle = '#4a3a8a'; c.fillRect(OX + x * C, y * C, C, C); c.fillStyle = '#5d4aa5'; c.fillRect(OX + x * C + 3, y * C + 3, C - 6, C - 6); } else if ((x + y) % 2) { c.fillStyle = '#1a1838'; c.fillRect(OX + x * C, y * C, C, C); } }));
       c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '26px sans-serif';
-      Object.keys(L.items).forEach(k => { const [x, y] = k.split(',').map(Number), bob = Math.sin(performance.now() / 300 + x) * 2; c.fillText(EVO[L.items[k]].ico, OX + x * C + C / 2, y * C + C / 2 + bob); });
+      Object.keys(L.items).forEach(k => { const [x, y] = k.split(',').map(Number), bob = Math.sin(performance.now() / 300 + x) * 2; { const id = L.items[k], px = OX + x * C + C / 2, py = y * C + C / 2 + bob; if (!evoDraw(c, id, px, py)) c.fillText(EVO[id].ico, px, py); } });
       { const px0 = OX + L.dx * C + C / 2 + (shake ? Math.sin(performance.now() / 20) * 3 : 0), py0 = L.dy * C + C / 2;
         c.fillStyle = 'rgba(255,210,63,.28)'; c.beginPath(); c.arc(px0, py0, 21, 0, 7); c.fill();
         c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(px0, py0, 16, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.stroke();
